@@ -187,20 +187,20 @@ second run that must change nothing.
 
 ### What has been verified
 
-As of December 2026, on two local containers per system, with Pebble as the certificate authority:
+As of 28 December 2026, in CI on GitHub, with Pebble as the certificate authority:
 
-| | Ubuntu 26.04 | Debian 13 | Ubuntu 24.04 |
+| | Ubuntu 24.04 | Debian 13 | Ubuntu 26.04 |
 | --- | --- | --- | --- |
-| Clean installation | earlier version | earlier version | not yet |
-| Second run changes nothing | earlier version | not yet | not yet |
-| State check, isolation, access, PHP change, interrupted run | earlier version | yes | not yet |
-| Page cache | earlier version | 9 of 11 tests, the other two were corrected since | not yet |
-| Backup, drill, restore | earlier version | 13 of 17 tests, the others have not run | not yet |
-| Restore killed while it saves the current state | not yet | yes | not yet |
-| Restore killed later, or blocked by a hacked site | not yet | not yet | not yet |
+| Clean installation | yes | yes | yes |
+| Second run changes nothing | yes | yes | yes |
+| State check with `verify.yml` | yes | yes | yes |
+| Tests that attack, break and restore the server | all 73 | 71 of 73 | 72 of 73 |
 
-The workflow in `.github/workflows` has not run on GitHub yet, and no certificate was requested from
-the real Let's Encrypt.
+The one test that failed on Ubuntu 26.04 and the two on Debian 13 were at fault themselves, not the
+server. They have been corrected and pass on Debian 13 in a short run of their own. The full run on
+these two systems was stopped before its end, so it has not confirmed that yet.
+
+No certificate was requested from the real Let's Encrypt.
 
 ## Limits
 
