@@ -1,0 +1,102 @@
+---
+- name: Write wp-config.php ({{ site.name }})
+  # One level above the public directory. The site reads it but cannot change it, so nothing that
+  # a hacked site writes can survive there.
+  ansible.builtin.template:
+    src: wp-config.php.j2
+    dest: /srv/sites/{{ site.name }}/wp-config.php
+    owner: root
+    group: gw-{{ site.name }}
+    mode: "0440"
+  no_log: true
+
+- name: Download WordPress ({{ site.name }})
+  # Unpacked next to its destination and moved in one step: an interrupted download leaves
+  # nothing behind that looks like an installed WordPress.
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      cd /srv/sites/{{ site.name }}
+      if [ -e public/wp-includes/version.php ]; then echo unchanged; exit 0; fi
+      rm -rf download
+      install -d -o gw-{{ site.name }} -g gw-{{ site.name }} -m 0750 download
+      gw wp --path /srv/sites/{{ site.name }}/download {{ site.name }} -- \
+        core download --version={{ groundwork_wordpress_version | quote }} --locale={{ site.locale | default('en_US') | quote }}
+      if [ -n "$(ls -A public)" ]; then echo "public/ is not empty but holds no WordPress" >&2; exit 1; fi
+      rmdir public
+      mv download public
+      echo changed
+  register: groundwork_result
+  until: groundwork_result is succeeded
+  retries: 3
+  delay: 10
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+
+- name: Install the page cache plugin ({{ site.name }})
+  # Written by the site user, because root must not follow links that the site may have placed.
+  ansible.builtin.command:
+    argv:
+      - setpriv
+      - --reuid=gw-{{ site.name }}
+      - --regid=gw-{{ site.name }}
+      - --init-groups
+      - --no-new-privs
+      - sh
+      - -euc
+      - |
+        umask 027
+        cd /srv/sites/{{ site.name }}/public/wp-content
+        source=/usr/local/lib/groundwork/groundwork-cache.php
+        if cmp -s "$source" mu-plugins/groundwork-cache.php; then echo unchanged; exit 0; fi
+        mkdir -p mu-plugins
+        cp "$source" mu-plugins/groundwork-cache.php
+        echo changed
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+
+- name: Create the tables and the first administrator ({{ site.name }})
+  ansible.builtin.shell:
+    executable: /bin/bash
+    # The password arrives on standard input, so it never shows up in the process list.
+    stdin: "{{ groundwork_site_secrets[site.name].admin_password }}"
+    cmd: |
+      set -euo pipefail
+      state=/var/lib/groundwork/state
+      if [ -e "$state/installed-{{ site.name }}" ]; then echo unchanged; exit 0; fi
+      if [ -e "$state/installing-{{ site.name }}" ]; then
+        # The last run died in the middle. Nobody has used this database yet, so start over.
+        mariadb --execute "DROP DATABASE \`wp_{{ site.name }}\`;
+          CREATE DATABASE \`wp_{{ site.name }}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+      fi
+      if ! gw is-installed {{ site.name }} < /dev/null; then
+        touch "$state/installing-{{ site.name }}"
+        gw wp {{ site.name }} -- core install \
+          --url={{ ('https://' ~ site.domain) | quote }} --title={{ site.title | default(site.domain) | quote }} \
+          --admin_user={{ site.admin_user | default('admin-' ~ site.name) | quote }} \
+          --admin_email={{ site.admin_email | quote }} --skip-email --prompt=admin_password > /dev/null
+        gw wp {{ site.name }} -- rewrite structure '/%postname%/' < /dev/null
+      fi
+      touch "$state/installed-{{ site.name }}"
+      rm -f "$state/installing-{{ site.name }}"
+      echo changed
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+  no_log: true
+
+- name: Use Redis as the object cache ({{ site.name }})
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      if [ -e /srv/sites/{{ site.name }}/public/wp-content/object-cache.php ]; then echo unchanged; exit 0; fi
+      gw wp {{ site.name }} -- plugin is-installed redis-cache || gw wp {{ site.name }} -- plugin install redis-cache
+      gw wp {{ site.name }} -- plugin is-active redis-cache || gw wp {{ site.name }} -- plugin activate redis-cache
+      gw wp {{ site.name }} -- redis enable
+      echo changed
+  register: groundwork_result
+  until: groundwork_result is succeeded
+  retries: 3
+  delay: 10
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+  when: site.object_cache | default(true)

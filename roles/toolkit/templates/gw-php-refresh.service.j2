@@ -1,0 +1,9 @@
+[Unit]
+Description=Move sites to PHP packages that were just upgraded
+OnFailure=gw-alert@%n.service
+# One run of apt can end dpkg many times within seconds.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/groundwork/php-refresh

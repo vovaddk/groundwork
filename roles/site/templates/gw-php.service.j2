@@ -1,0 +1,24 @@
+# {{ ansible_managed }}
+[Unit]
+Description=PHP for {{ site.name }} (slot %i)
+After=network.target mariadb.service gw-redis@{{ site.name }}.service
+
+[Service]
+Type=notify
+EnvironmentFile=/etc/groundwork/php/{{ site.name }}/%i/env
+ExecStart=/usr/local/lib/groundwork/php-fpm /etc/groundwork/php/{{ site.name }}/%i/pool.conf
+# USR2 starts the new binary after a package upgrade and keeps the socket open.
+ExecReload=/bin/kill -USR2 $MAINPID
+# QUIT lets running requests finish.
+KillSignal=SIGQUIT
+TimeoutStopSec=140
+Restart=on-failure
+RestartSec=1
+MemoryMax={{ site.php_memory_max | default(groundwork_php_site_memory_max) }}
+TasksMax=256
+ReadWritePaths=/run/gw-php/{{ site.name }}
+{% set sandbox_site = site.name %}
+{% include 'roles/toolkit/templates/sandbox.j2' %}
+
+[Install]
+WantedBy=multi-user.target

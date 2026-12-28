@@ -1,0 +1,68 @@
+---
+- name: Install restic
+  ansible.builtin.apt:
+    name: [openssh-client, restic]
+    state: present
+
+- name: Write the settings
+  ansible.builtin.copy:
+    content: "{{ groundwork_backup_settings | to_nice_json }}\n"
+    dest: /etc/groundwork/backup.json
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  vars:
+    groundwork_backup_settings:
+      environment: "{{ groundwork_backup_environment }}"
+      # A rebuilt server with the same inventory name finds its old backups.
+      host: "{{ inventory_hostname }}"
+      keep: "{{ groundwork_backup_keep }}"
+      prune: "{{ groundwork_backup_prune | bool }}"
+      repository: "{{ groundwork_backup_repository }}"
+
+- name: Write the secrets
+  ansible.builtin.copy:
+    content: "{{ item.content | trim }}\n"
+    dest: /etc/groundwork/secrets/{{ item.name }}
+    owner: root
+    group: root
+    mode: "0600"
+  loop:
+    - {name: restic_password, content: "{{ groundwork_backup_password }}"}
+    - {name: backup_ed25519, content: "{{ groundwork_backup_ssh_key }}"}
+    - {name: backup_known_hosts, content: "{{ groundwork_backup_known_hosts }}"}
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+
+- name: Install the units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - gw-backup@.service
+    - gw-backup@.timer
+    - gw-drill@.service
+    - gw-drill@.timer
+    - gw-backup-check.service
+    - gw-backup-check.timer
+
+- name: Tell systemd about the units
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Create the repository if it does not exist
+  ansible.builtin.command: gw backup-init
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+  when: groundwork_backup_enabled | bool
+
+- name: Check the stored data every week
+  ansible.builtin.systemd_service:
+    name: gw-backup-check.timer
+    enabled: "{{ groundwork_backup_enabled | bool }}"
+    state: "{{ groundwork_backup_enabled | bool | ternary('started', 'stopped') }}"

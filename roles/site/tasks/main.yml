@@ -1,0 +1,50 @@
+---
+- name: Install the shared units of the sites
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - gw-cron@.service
+    - gw-cron@.timer
+    - gw-purge@.service
+    - gw-purge@.path
+
+- name: Tell systemd about the units
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Take sites offline that are marked as absent
+  ansible.builtin.include_tasks: absent.yml
+  loop: "{{ groundwork_absent_sites }}"
+  loop_control:
+    loop_var: site
+    label: "{{ site.name }}"
+
+- name: Set up the sites
+  ansible.builtin.include_tasks: guarded.yml
+  loop: "{{ groundwork_present_sites }}"
+  loop_control:
+    loop_var: site
+    label: "{{ site.name }}"
+
+- name: Report what is missing
+  # Collected until here, so a wrong DNS record of one site does not hold up the others.
+  ansible.builtin.fail:
+    msg: |-
+      {% if groundwork_failed_sites | default([]) %}
+      These sites could not be set up. The task that failed is named, its error is above.
+      {{ groundwork_failed_sites | join('\n') }}
+      {% endif %}
+      {% if groundwork_certificate_errors | default([]) %}
+      These sites run with the self-signed placeholder, because no certificate was issued.
+      Check that their DNS records point to this server, then run the playbook again.
+      {{ groundwork_certificate_errors | join('\n') }}
+      {% endif %}
+      {% if groundwork_backup_errors | default([]) %}
+      These sites have no checked backup yet:
+      {{ groundwork_backup_errors | join('\n') }}
+      {% endif %}
+  when: (groundwork_failed_sites | default([]) + groundwork_certificate_errors | default([]) + groundwork_backup_errors | default([])) | length > 0

@@ -1,0 +1,221 @@
+---
+- name: Register the site ({{ site.name }})
+  ansible.builtin.copy:
+    content: "{{ groundwork_registry | to_nice_json }}\n"
+    dest: /etc/groundwork/sites/{{ site.name }}.json
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    groundwork_registry:
+      aliases: "{{ site.aliases | default([]) }}"
+      domain: "{{ site.domain }}"
+      name: "{{ site.name }}"
+      php: "{{ site.php | default(groundwork_php_default) | string }}"
+      tls: "{{ site.tls | default('acme') }}"
+
+- name: Create the user ({{ site.name }})
+  ansible.builtin.user:
+    name: gw-{{ site.name }}
+    comment: groundwork site {{ site.name }}
+    home: /srv/sites/{{ site.name }}
+    create_home: false
+    shell: /usr/sbin/nologin
+    system: true
+    password_lock: true
+
+- name: Let Nginx read the public files ({{ site.name }})
+  # Nginx is the only program that runs as www-data here.
+  ansible.builtin.user:
+    name: www-data
+    groups: gw-{{ site.name }}
+    append: true
+
+- name: Create the directories ({{ site.name }})
+  # The directory of the site belongs to root. If the site owned it, it could replace "public"
+  # with a link, and everything that root does below would happen somewhere else.
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    follow: false
+    owner: "{{ item.owner | default('gw-' ~ site.name) }}"
+    group: "{{ item.group | default('gw-' ~ site.name) }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "/srv/sites/{{ site.name }}", owner: root, mode: "0750"}
+    - {path: "/srv/sites/{{ site.name }}/public", mode: "0750"}
+    - {path: "/srv/sites/{{ site.name }}/home", mode: "0700"}
+    - {path: "/srv/sites/{{ site.name }}/sessions", mode: "0700"}
+    - {path: "/srv/sites/{{ site.name }}/signal", owner: root, mode: "0770"}
+    - {path: "/etc/groundwork/php/{{ site.name }}", owner: root, mode: "0750"}
+    - {path: "/var/cache/nginx/groundwork/{{ site.name }}", owner: www-data, group: root, mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Create the socket directory at every boot ({{ site.name }})
+  # The site writes here, Nginx may connect, nobody else can even enter.
+  ansible.builtin.copy:
+    content: |
+      # Managed by groundwork.
+      d /run/gw-php 0755 root root -
+      d /run/gw-php/{{ site.name }} 0750 gw-{{ site.name }} www-data -
+    dest: /etc/tmpfiles.d/groundwork-{{ site.name }}.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create the socket directory now ({{ site.name }})
+  ansible.builtin.command: systemd-tmpfiles --create /etc/tmpfiles.d/groundwork-{{ site.name }}.conf
+  changed_when: false
+
+- name: Create the database and its user ({{ site.name }})
+  # MariaDB asks the kernel which Linux user is connected. There is no password that could leak.
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      query() { mariadb --batch --skip-column-names --execute "$1"; }
+      state() {
+        query "SELECT schema_name FROM information_schema.schemata WHERE schema_name = 'wp_{{ site.name }}'"
+        query "SHOW GRANTS FOR 'gw-{{ site.name }}'@'localhost'" 2>/dev/null || true
+      }
+      before="$(state)"
+      query "CREATE DATABASE IF NOT EXISTS \`wp_{{ site.name }}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+      query "CREATE USER IF NOT EXISTS 'gw-{{ site.name }}'@'localhost' IDENTIFIED VIA unix_socket"
+      query "GRANT ALL PRIVILEGES ON \`wp\\_{{ site.name }}\`.* TO 'gw-{{ site.name }}'@'localhost'"
+      if [ "$before" = "$(state)" ]; then echo unchanged; else echo changed; fi
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+
+- name: Write the Redis configuration ({{ site.name }})
+  ansible.builtin.template:
+    src: redis.conf.j2
+    dest: /etc/groundwork/redis/{{ site.name }}.conf
+    owner: root
+    group: gw-{{ site.name }}
+    mode: "0640"
+
+- name: Describe how Redis is applied ({{ site.name }})
+  ansible.builtin.copy:
+    content: "{{ groundwork_definition | to_nice_json }}\n"
+    dest: /etc/groundwork/services/redis-{{ site.name }}.json
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    groundwork_definition:
+      paths: ["/etc/groundwork/redis/{{ site.name }}.conf"]
+      watch: ["/etc/systemd/system/gw-redis@.service"]
+      reload: [systemctl, restart, "gw-redis@{{ site.name }}.service"]
+      check: [redis-cli, -s, "/run/gw-redis/{{ site.name }}/redis.sock", ping]
+
+- name: Load the Redis configuration ({{ site.name }})
+  ansible.builtin.command: gw apply redis-{{ site.name }}
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+
+- name: Install WordPress ({{ site.name }})
+  ansible.builtin.include_tasks: wordpress.yml
+
+- name: Write the PHP pool ({{ site.name }})
+  ansible.builtin.template:
+    src: pool.conf.j2
+    dest: /etc/groundwork/php/{{ site.name }}/pool.conf
+    owner: root
+    group: gw-{{ site.name }}
+    mode: "0640"
+
+- name: Write the PHP unit ({{ site.name }})
+  ansible.builtin.template:
+    src: gw-php.service.j2
+    dest: /etc/systemd/system/gw-php-{{ site.name }}@.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Start new Nginx workers if the running ones do not know the group ({{ site.name }})
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      group="$(getent group gw-{{ site.name }} | cut -d: -f3)"
+      for pid in $(pgrep --parent "$(cat /run/nginx.pid)"); do
+        # A worker that ends right now has no status file any more, and does not matter.
+        groups="$(grep '^Groups:' "/proc/$pid/status" || true)"
+        if [ -n "$groups" ] && ! grep -qw "$group" <<< "$groups"; then
+          systemctl reload nginx.service
+          echo changed
+          exit 0
+        fi
+      done
+      echo unchanged
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+
+- name: Bring the site to its PHP version ({{ site.name }})
+  ansible.builtin.command: gw php-deploy {{ site.name }}
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+
+- name: Create the placeholder certificate ({{ site.name }})
+  ansible.builtin.command: gw cert-placeholder {{ site.name }}
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+
+- name: Write the virtual host ({{ site.name }})
+  ansible.builtin.template:
+    src: vhost.conf.j2
+    dest: /etc/nginx/groundwork/sites/{{ site.name }}.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Load the virtual host ({{ site.name }})
+  ansible.builtin.command: gw apply nginx
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+
+- name: Get the certificate ({{ site.name }})
+  ansible.builtin.command: gw cert {{ site.name }}
+  register: groundwork_certificate
+  changed_when: groundwork_certificate.rc == 0 and groundwork_certificate.stdout_lines[-1] == 'changed'
+  failed_when: false
+
+- name: Remember that there is no certificate ({{ site.name }})
+  ansible.builtin.set_fact:
+    groundwork_certificate_errors: "{{ groundwork_certificate_errors | default([]) + [site.name ~ ': ' ~ groundwork_certificate.stderr] }}"
+  when: groundwork_certificate.rc != 0
+
+- name: Start the timers of the site ({{ site.name }})
+  ansible.builtin.systemd_service:
+    name: "{{ item.name }}"
+    enabled: "{{ item.wanted | bool }}"
+    state: "{{ item.wanted | bool | ternary('started', 'stopped') }}"
+  loop:
+    - {name: "gw-redis@{{ site.name }}.service", wanted: true}
+    - {name: "gw-cron@{{ site.name }}.timer", wanted: true}
+    - {name: "gw-purge@{{ site.name }}.path", wanted: true}
+    - {name: "gw-backup@{{ site.name }}.timer", wanted: "{{ groundwork_backup_enabled }}"}
+    - {name: "gw-drill@{{ site.name }}.timer", wanted: "{{ groundwork_backup_enabled }}"}
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Back up a new site at once, and prove that the backup works ({{ site.name }})
+  # The first night may be 24 hours away.
+  ansible.builtin.shell: |
+    set -eu
+    if [ -e /var/lib/groundwork/state/drill-{{ site.name }}.json ]; then echo unchanged; exit 0; fi
+    gw backup {{ site.name }}
+    gw drill {{ site.name }}
+    echo changed
+  register: groundwork_first_backup
+  changed_when: groundwork_first_backup.rc == 0 and groundwork_first_backup.stdout_lines[-1] == 'changed'
+  failed_when: false
+  when: groundwork_backup_enabled | bool
+
+- name: Remember that there is no backup ({{ site.name }})
+  ansible.builtin.set_fact:
+    groundwork_backup_errors: "{{ groundwork_backup_errors | default([]) + [site.name ~ ': ' ~ groundwork_first_backup.stderr] }}"
+  when:
+    - groundwork_backup_enabled | bool
+    - groundwork_first_backup.rc != 0

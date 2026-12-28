@@ -1,0 +1,114 @@
+---
+# SSH and the firewall are the two changes that can lock the operator out. Both are provisional:
+# the server undoes them by itself unless a brand-new connection gets through in time.
+- name: Find out how Ansible reaches this server
+  ansible.builtin.command: printenv SSH_CONNECTION
+  become: false
+  register: groundwork_ssh_connection
+  changed_when: false
+  failed_when: false
+
+- name: Find out who connects
+  ansible.builtin.command: id -un
+  become: false
+  register: groundwork_login
+  changed_when: false
+
+- name: Ask sshd for its ports
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      mkdir -p /run/sshd
+      /usr/sbin/sshd -T | awk '$1 == "port" { print $2 }'
+  register: groundwork_sshd_ports
+  changed_when: false
+
+- name: Collect the facts about the connection
+  ansible.builtin.set_fact:
+    groundwork_client: "{{ groundwork_ssh_connection.stdout.split()[0] | default('') }}"
+    # The port seen by the server. Behind port forwarding it differs from ansible_port.
+    groundwork_ssh_ports: >-
+      {{ (groundwork_sshd_ports.stdout_lines + groundwork_ssh_connection.stdout.split()[3:4])
+         | map('int') | unique | sort }}
+
+- name: Refuse firewall rules that would exclude the operator
+  ansible.builtin.command:
+    argv: >-
+      {{ ['/usr/local/sbin/gw', 'access-check', '--client', groundwork_client]
+         + (groundwork_ssh_networks | map('regex_replace', '^', '--network=') | list) }}
+  changed_when: false
+  when: groundwork_client | length > 0
+
+- name: Install the firewall and the SSH server
+  ansible.builtin.apt:
+    name: [nftables, openssh-server]
+    state: present
+
+- name: Describe how SSH and the firewall are applied
+  ansible.builtin.copy:
+    content: "{{ item.definition | to_nice_json }}\n"
+    dest: /etc/groundwork/services/{{ item.name }}.json
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - name: ssh
+      definition:
+        paths: [/etc/ssh/sshd_config, /etc/ssh/sshd_config.d]
+        # sshd keeps the first value it reads, so this file has to come before all others.
+        staged: {/etc/groundwork/staged/sshd.conf: /etc/ssh/sshd_config.d/00-groundwork.conf}
+        validate: [/usr/sbin/sshd, -t]
+        reload: [systemctl, try-reload-or-restart, ssh.service]
+    - name: firewall
+      definition:
+        paths: [/etc/nftables.conf]
+        staged: {/etc/groundwork/staged/nftables.conf: /etc/nftables.conf}
+        validate: [/usr/sbin/nft, --check, --file, /etc/nftables.conf]
+        reload: [/usr/sbin/nft, --file, /etc/nftables.conf]
+        # The original file may not know this table and would leave it, and the lockout, in place.
+        undo:
+          - sh
+          - -c
+          - nft delete table inet groundwork 2>/dev/null; exec nft --file /etc/nftables.conf
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Remember the original SSH and firewall configuration
+  ansible.builtin.command: gw baseline {{ item }}
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+  loop: [ssh, firewall]
+
+# The new files wait in a staging directory. `gw apply` moves them to their place after it has
+# prepared the way back, so a run that dies here leaves nothing that a reboot would load.
+- name: Harden SSH
+  ansible.builtin.template:
+    src: sshd.conf.j2
+    dest: /etc/groundwork/staged/sshd.conf
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Load the SSH configuration
+  ansible.builtin.include_tasks: provisional.yml
+  vars:
+    groundwork_service: ssh
+
+- name: Write the firewall
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: /etc/groundwork/staged/nftables.conf
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Load the firewall
+  ansible.builtin.include_tasks: provisional.yml
+  vars:
+    groundwork_service: firewall
+
+- name: Load the firewall at boot
+  ansible.builtin.systemd_service:
+    name: nftables.service
+    enabled: true

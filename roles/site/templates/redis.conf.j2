@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+# Only reachable through a socket in a directory that belongs to the site.
+port 0
+unixsocket /run/gw-redis/{{ site.name }}/redis.sock
+unixsocketperm 700
+supervised systemd
+daemonize no
+# This is a cache. Losing it costs a little time, writing it to disk costs more.
+save ""
+appendonly no
+maxmemory {{ site.redis_maxmemory | default(groundwork_redis_maxmemory) }}
+maxmemory-policy allkeys-lru
+databases 1
+logfile ""
+dir /run/gw-redis/{{ site.name }}

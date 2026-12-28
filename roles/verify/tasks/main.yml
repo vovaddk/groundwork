@@ -1,0 +1,56 @@
+---
+- name: Write the limits of the health check
+  ansible.builtin.copy:
+    content: "{{ groundwork_health | to_nice_json }}\n"
+    dest: /etc/groundwork/health.json
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    groundwork_health:
+      backups: "{{ groundwork_backup_enabled | bool }}"
+      limits:
+        backup_hours: "{{ groundwork_health_backup_hours | int }}"
+        drill_days: "{{ groundwork_health_drill_days | int }}"
+  when: not groundwork_validate_only
+
+- name: Check the server from the inside
+  ansible.builtin.command: gw health
+  register: groundwork_health_report
+  changed_when: false
+  failed_when: false
+
+- name: Show the report
+  ansible.builtin.debug:
+    msg: "{{ groundwork_health_report.stdout_lines or groundwork_health_report.stderr_lines }}"
+
+- name: Open every site from the outside
+  # Runs on your machine, through real DNS, the firewall and a verified certificate.
+  ansible.builtin.uri:
+    url: https://{{ site.domain }}/
+    follow_redirects: none
+    status_code: [200, 301, 302]
+    validate_certs: "{{ site.tls | default('acme') == 'acme' }}"
+    ca_path: "{{ groundwork_verify_ca_path | default(omit) }}"
+  delegate_to: localhost
+  become: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  loop: "{{ groundwork_present_sites }}"
+  loop_control:
+    loop_var: site
+    label: "{{ site.domain }}"
+  register: groundwork_outside
+  failed_when: false
+
+- name: Fail if anything is wrong
+  ansible.builtin.assert:
+    that:
+      - groundwork_health_report.rc == 0
+      - groundwork_outside.results | rejectattr('status', 'in', [200, 301, 302]) | list | length == 0
+    fail_msg: |-
+      The server is not in the expected state. See the report above.
+      {% for result in groundwork_outside.results if result.status not in [200, 301, 302] %}
+      https://{{ result.site.domain }}/ from outside: {{ result.msg | default(result.status) }}
+      {% endfor %}
+    success_msg: "All checks passed."

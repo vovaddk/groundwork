@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+/var/log/groundwork/nginx/*.log {
+    daily
+    rotate {{ groundwork_log_retention_days }}
+    maxsize 200M
+    missingok
+    notifempty
+    compress
+    delaycompress
+    create 0640 www-data adm
+    sharedscripts
+    postrotate
+        [ ! -f /run/nginx.pid ] || kill -USR1 "$(cat /run/nginx.pid)"
+    endscript
+}

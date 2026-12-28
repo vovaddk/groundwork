@@ -1,0 +1,69 @@
+---
+# Ubuntu and Debian ship one PHP version each. This repository has all supported ones, which is
+# what allows sites on one server to move between versions one at a time.
+- name: Trust the signing key of the PHP repository
+  ansible.builtin.copy:
+    src: sury-php.gpg
+    dest: /usr/share/keyrings/groundwork-sury-php.gpg
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Add the PHP repository
+  ansible.builtin.deb822_repository:
+    name: groundwork-php
+    types: [deb]
+    uris: [https://packages.sury.org/php/]
+    suites: ["{{ ansible_facts['distribution_release'] }}"]
+    components: [main]
+    signed_by: /usr/share/keyrings/groundwork-sury-php.gpg
+
+- name: Take only PHP from this repository
+  ansible.builtin.copy:
+    content: |
+      # Managed by groundwork.
+      Package: *
+      Pin: origin packages.sury.org
+      Pin-Priority: 100
+
+      Package: php* libphp* libpcre2* libgd* libzip*
+      Pin: origin packages.sury.org
+      Pin-Priority: 600
+    dest: /etc/apt/preferences.d/groundwork-php
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Look for a PHP package of the new repository
+  ansible.builtin.command: apt-cache show php{{ groundwork_php_versions | last }}-fpm
+  register: groundwork_php_known
+  changed_when: false
+  failed_when: false
+
+- name: Read the package lists again
+  ansible.builtin.apt:
+    update_cache: true
+  when: groundwork_php_known.rc != 0
+
+- name: Keep the packaged PHP pools off
+  # They run as www-data, the one user that may read the files of every site.
+  # Masked before the packages arrive, so the pools never start at all.
+  ansible.builtin.file:
+    src: /dev/null
+    dest: /etc/systemd/system/php{{ item }}-fpm.service
+    state: link
+    force: true
+    # No owner here: Ansible would change the owner of /dev/null itself.
+  loop: "{{ groundwork_php_versions }}"
+
+- name: Tell systemd about the disabled pools
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Install PHP
+  ansible.builtin.apt:
+    # OPcache is part of PHP itself since 8.5 and has no package of its own any more.
+    name: "{{ groundwork_php_extensions | difference(['opcache'] if item is version('8.5', '>=') else []) | map('regex_replace', '^', 'php' ~ item ~ '-') | list }}"
+    state: present
+    install_recommends: false
+  loop: "{{ groundwork_php_versions }}"

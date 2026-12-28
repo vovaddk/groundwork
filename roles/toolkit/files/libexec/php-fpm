@@ -1,0 +1,8 @@
+#!/bin/sh
+# systemd cannot take the path of a program from a variable, so this wrapper picks the version.
+set -eu
+case "${PHP_VERSION}" in
+    [0-9].[0-9]) ;;
+    *) echo "unexpected PHP version: ${PHP_VERSION}" >&2; exit 64 ;;
+esac
+exec "/usr/sbin/php-fpm${PHP_VERSION}" --nodaemonize --force-stderr --fpm-config "$1"

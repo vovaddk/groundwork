@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+# A site asks for an empty page cache by creating a file. It needs no rights on the cache, and it
+# cannot ask for the cache of another site.
+[Unit]
+Description=Watch for purge requests of %i
+
+[Path]
+PathExists=/srv/sites/%i/signal/purge
+TriggerLimitIntervalSec=10s
+TriggerLimitBurst=50
+
+[Install]
+WantedBy=multi-user.target

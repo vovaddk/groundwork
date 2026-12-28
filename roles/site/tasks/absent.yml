@@ -1,0 +1,43 @@
+---
+# Stops a site and removes its configuration. Files, database and backups stay: deleting them is
+# a decision for a person, not for a playbook. The README lists the commands.
+- name: Remove the virtual host ({{ site.name }})
+  ansible.builtin.file:
+    path: /etc/nginx/groundwork/{{ item }}/{{ site.name }}.conf
+    state: absent
+  loop: [sites, upstreams]
+
+- name: Load the configuration without the site ({{ site.name }})
+  ansible.builtin.command: gw apply nginx
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+
+- name: Stop the services of the site ({{ site.name }})
+  ansible.builtin.shell: |
+    set -eu
+    changed=unchanged
+    for unit in gw-php-{{ site.name }}@a.service gw-php-{{ site.name }}@b.service \
+        gw-redis@{{ site.name }}.service gw-cron@{{ site.name }}.timer gw-purge@{{ site.name }}.path \
+        gw-backup@{{ site.name }}.timer gw-drill@{{ site.name }}.timer; do
+        if systemctl is-active --quiet "$unit" || systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+            systemctl disable --now "$unit"
+            changed=changed
+        fi
+    done
+    echo "$changed"
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+
+- name: Forget the site ({{ site.name }})
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/groundwork/sites/{{ site.name }}.json
+    - /etc/groundwork/services/redis-{{ site.name }}.json
+    - /etc/groundwork/redis/{{ site.name }}.conf
+    - /etc/groundwork/php-version/{{ site.name }}
+    - /etc/tmpfiles.d/groundwork-{{ site.name }}.conf
+    - /etc/systemd/system/gw-php-{{ site.name }}@.service
+    - /var/lib/groundwork/state/php-{{ site.name }}.json
+    - /var/lib/groundwork/applied/redis-{{ site.name }}

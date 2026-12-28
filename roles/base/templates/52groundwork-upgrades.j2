@@ -1,0 +1,9 @@
+// {{ ansible_managed }}
+// The PHP packages come from their own repository, which the defaults do not cover.
+Unattended-Upgrade::Origins-Pattern:: "origin=deb.sury.org,codename=${distro_codename}";
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Automatic-Reboot "{{ groundwork_auto_reboot | bool | lower }}";
+Unattended-Upgrade::Automatic-Reboot-Time "{{ groundwork_auto_reboot_time }}";
+// Pools run from their own units, so packages do not restart them. This moves every site to the
+// new code, without downtime. In the background, because waiting for old requests takes a while.
+DPkg::Post-Invoke { "touch /run/gw-php-refresh"; };

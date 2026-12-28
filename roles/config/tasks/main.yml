@@ -1,0 +1,83 @@
+---
+# Finds mistakes in the inventory before anything on the server is touched.
+- name: Check the operating system
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] ~ ' ' ~ ansible_facts['distribution_version'] in groundwork_supported_systems
+        or ansible_facts['distribution'] ~ ' ' ~ ansible_facts['distribution_major_version'] in groundwork_supported_systems
+      - ansible_facts['service_mgr'] == 'systemd'
+    fail_msg: >-
+      groundwork supports {{ groundwork_supported_systems | join(', ') }} with systemd.
+      This server runs {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}.
+    quiet: true
+  when: not groundwork_validate_only
+
+- name: Check the list of sites
+  ansible.builtin.assert:
+    that:
+      - groundwork_sites | length > 0
+      - groundwork_sites | map(attribute='name') | unique | length == groundwork_sites | length
+      - groundwork_all_domains | unique | length == groundwork_all_domains | length
+    fail_msg: "groundwork_sites is empty, or a site name or a domain is used twice."
+    quiet: true
+
+- name: Check each site
+  ansible.builtin.assert:
+    that:
+      - site.name is match('^[a-z][a-z0-9]{1,15}$')
+      - ([site.domain] + site.aliases | default([])) | reject('match', '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$') | length == 0
+      - (site.php | default(groundwork_php_default)) | string in groundwork_php_supported
+      - site.tls | default('acme') in ['acme', 'selfsigned']
+      - site.state | default('present') in ['present', 'absent']
+      - (site.admin_email | default('')) is match('^[^@\s]+@[^@\s]+$')
+    fail_msg: >-
+      Site {{ site.name }} is not valid. The name takes 2 to 16 lowercase letters and digits, domains are lowercase,
+      PHP is one of {{ groundwork_php_supported | join(', ') }}, and admin_email is required.
+    quiet: true
+  loop: "{{ groundwork_sites }}"
+  loop_control:
+    loop_var: site
+    label: "{{ site.name }}"
+
+- name: Check the secrets of each site
+  ansible.builtin.assert:
+    that:
+      - (groundwork_site_secrets[site.name] | default({})).admin_password | default('') | length >= 16
+      - (groundwork_site_secrets[site.name] | default({})).salt_seed | default('') | length >= 32
+      - "'replace-me' not in groundwork_site_secrets[site.name].admin_password"
+      - "'replace-me' not in groundwork_site_secrets[site.name].salt_seed"
+    fail_msg: >-
+      groundwork_site_secrets.{{ site.name }} needs an admin_password of at least 16 characters and a salt_seed
+      of at least 32. The examples do not count.
+    quiet: true
+  loop: "{{ groundwork_present_sites }}"
+  loop_control:
+    loop_var: site
+    label: "{{ site.name }}"
+  when: not groundwork_validate_only
+
+- name: Check the certificate settings
+  ansible.builtin.assert:
+    that:
+      - groundwork_acme_agree_tos | bool
+      - groundwork_acme_email is match('^[^@\s]+@[^@\s]+$')
+    fail_msg: "Set groundwork_acme_email, and groundwork_acme_agree_tos to true if you accept the terms of the CA."
+    quiet: true
+  when: groundwork_present_sites | selectattr('tls', 'undefined') | list | length > 0
+    or groundwork_present_sites | selectattr('tls', 'defined') | selectattr('tls', 'equalto', 'acme') | list | length > 0
+
+- name: Check the backup settings
+  ansible.builtin.assert:
+    that:
+      - groundwork_backup_repository is match('^(sftp|rest|s3|b2|azure|gs|swift|rclone):')
+      - groundwork_backup_password | length >= 20
+      - "'replace-me' not in groundwork_backup_password"
+      - not groundwork_backup_repository.startswith('sftp:')
+        or (groundwork_backup_ssh_key | length > 0 and groundwork_backup_known_hosts | length > 0)
+    fail_msg: >-
+      Backups need a repository outside this server, a password of at least 20 characters and, for sftp, a key and
+      the known_hosts lines of the backup server. Set groundwork_backup_enabled to false to run without backups.
+    quiet: true
+  when:
+    - groundwork_backup_enabled | bool
+    - not groundwork_validate_only

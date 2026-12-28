@@ -1,0 +1,135 @@
+---
+- name: Install what the tools and Ansible need
+  ansible.builtin.apt:
+    name: [ca-certificates, curl, libfcgi-bin, openssl, procps, python3, python3-debian, tar]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /etc/groundwork, mode: "0755"}
+    - {path: /etc/groundwork/services, mode: "0755"}
+    - {path: /etc/groundwork/sites, mode: "0700"}
+    - {path: /etc/groundwork/secrets, mode: "0700"}
+    - {path: /etc/groundwork/staged, mode: "0700"}
+    - {path: /etc/groundwork/tls, mode: "0700"}
+    - {path: /etc/groundwork/php, mode: "0755"}
+    - {path: /etc/groundwork/php-version, mode: "0755"}
+    - {path: /etc/groundwork/redis, mode: "0755"}
+    - {path: /usr/local/lib/groundwork, mode: "0755"}
+    - {path: /usr/local/lib/groundwork/gw, mode: "0755"}
+    - {path: /var/lib/groundwork, mode: "0755"}
+    - {path: /var/lib/groundwork/acme, mode: "0755"}
+    - {path: /var/lib/groundwork/applied, mode: "0700"}
+    - {path: /var/lib/groundwork/backup, mode: "0700"}
+    - {path: /var/lib/groundwork/good, mode: "0700"}
+    - {path: /var/lib/groundwork/locks, mode: "0700"}
+    - {path: /var/lib/groundwork/maintenance, mode: "0755"}
+    - {path: /var/lib/groundwork/pending, mode: "0700"}
+    - {path: /var/lib/groundwork/rejected, mode: "0700"}
+    - {path: /var/lib/groundwork/restore, mode: "0700"}
+    - {path: /var/lib/groundwork/state, mode: "0700"}
+    - {path: /var/cache/groundwork, mode: "0700"}
+    - {path: /srv/sites, mode: "0755"}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Install the gw modules
+  ansible.builtin.copy:
+    src: gw/{{ item }}
+    dest: /usr/local/lib/groundwork/gw/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [__init__.py, apply.py, backup.py, cert.py, cli.py, common.py, health.py, php.py, wp.py]
+
+- name: Install the gw command
+  ansible.builtin.copy:
+    src: gw.py
+    dest: /usr/local/sbin/gw
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the helper scripts
+  ansible.builtin.copy:
+    src: libexec/{{ item }}
+    dest: /usr/local/lib/groundwork/{{ item }}
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [php-fpm, php-refresh, purge, wp-cron]
+
+- name: Install the page cache plugin for the sites
+  ansible.builtin.copy:
+    src: groundwork-cache.php
+    dest: /usr/local/lib/groundwork/groundwork-cache.php
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Write the sandbox for commands that run code of a site
+  ansible.builtin.template:
+    src: sandbox.conf.j2
+    dest: /etc/groundwork/sandbox.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install WP-CLI
+  ansible.builtin.get_url:
+    url: https://github.com/wp-cli/wp-cli/releases/download/v{{ groundwork_wp_cli_version }}/wp-cli-{{ groundwork_wp_cli_version }}.phar
+    dest: /usr/local/lib/groundwork/wp-cli.phar
+    checksum: sha256:{{ groundwork_wp_cli_sha256 }}
+    owner: root
+    group: root
+    mode: "0644"
+  register: groundwork_download
+  until: groundwork_download is succeeded
+  retries: 3
+  delay: 5
+
+- name: Install the failure notification
+  ansible.builtin.template:
+    src: alert.j2
+    dest: /usr/local/lib/groundwork/alert
+    owner: root
+    group: root
+    mode: "0700"
+  no_log: "{{ groundwork_alert_webhook | length > 0 }}"
+
+- name: Install the shared units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - gw-alert@.service
+    - gw-php-refresh.path
+    - gw-php-refresh.service
+    - gw-revert-pending.service
+
+- name: Tell systemd about the units
+  # Always: if this depended on a change above, a run that died in between would lose it.
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Watch for upgraded PHP packages
+  ansible.builtin.systemd_service:
+    name: gw-php-refresh.path
+    state: started
+    enabled: true
+
+- name: Undo unconfirmed access changes at boot
+  ansible.builtin.systemd_service:
+    name: gw-revert-pending.service
+    enabled: true

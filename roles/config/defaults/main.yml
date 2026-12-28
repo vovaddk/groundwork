@@ -1,0 +1,132 @@
+---
+# Every setting of groundwork, with its default. Override them in your inventory.
+
+# --- Sites -------------------------------------------------------------------------------------
+# See inventory/example/group_vars/all/main.yml for an example.
+# Required: name, domain and admin_email.
+# Optional, with the default:
+#   aliases: []                 other names, they redirect to the domain
+#   php: groundwork_php_default
+#   title: the domain           only for a new site, like the next two
+#   admin_user: admin-NAME
+#   locale: en_US
+#   state: present              absent takes the site offline and keeps its data
+#   tls: acme                   selfsigned for tests without a public name
+#   xmlrpc: false               true allows /xmlrpc.php
+#   object_cache: true          installs the Redis object cache plugin
+#   cache_ttl: groundwork_cache_ttl
+#   cache_skip_paths: []        added to groundwork_cache_skip_paths
+#   cache_skip_cookies: []      added to groundwork_cache_skip_cookies
+#   php_max_children: groundwork_php_max_children
+#   php_memory_limit: groundwork_php_memory_limit
+#   php_memory_max: groundwork_php_site_memory_max
+#   redis_maxmemory: groundwork_redis_maxmemory
+groundwork_sites: []
+# Secrets of the sites, kept in Ansible Vault: {name: {admin_password: ..., salt_seed: ...}}
+groundwork_site_secrets: {}
+
+# --- Access ------------------------------------------------------------------------------------
+# Networks that may use SSH. Empty means every network (keys are still required).
+groundwork_ssh_networks: []
+# Never banned by fail2ban, for example the address of your office or CI.
+groundwork_trusted_networks: []
+# Seconds the server waits for a new SSH connection before it undoes an SSH or firewall change.
+groundwork_confirm_seconds: 90
+# Extra firewall rules in nftables syntax, placed in the input chain.
+groundwork_firewall_extra_rules: []
+
+# --- System ------------------------------------------------------------------------------------
+groundwork_auto_reboot: false
+groundwork_auto_reboot_time: "04:30"
+groundwork_journal_max_size: 1G
+groundwork_log_retention_days: 14
+
+# --- PHP ---------------------------------------------------------------------------------------
+groundwork_php_supported: ["8.3", "8.4", "8.5"]
+groundwork_php_default: "8.4"
+groundwork_php_extensions: [cli, curl, fpm, gd, intl, mbstring, mysql, opcache, redis, xml, zip]
+groundwork_php_max_children: 8
+groundwork_php_memory_limit: 256M
+groundwork_php_opcache_mb: 96
+# Hard memory limit of all PHP processes of one site together (systemd MemoryMax).
+groundwork_php_site_memory_max: 1G
+groundwork_upload_max: 64M
+# The program that takes the mail of WordPress. None is installed, see "Limits" in the README.
+groundwork_php_sendmail: /usr/sbin/sendmail -t -i
+
+# --- MariaDB and Redis -------------------------------------------------------------------------
+groundwork_mariadb_buffer_pool: 256M
+groundwork_mariadb_max_connections: 100
+groundwork_redis_maxmemory: 64mb
+# Hard limit of the Redis process of one site. Keep it well above every redis_maxmemory.
+groundwork_redis_memory_max: 256M
+
+# --- Page cache --------------------------------------------------------------------------------
+groundwork_cache_ttl: 1h
+groundwork_cache_max_size: 512m
+# Paths that are never cached, on every site. Regular expressions, matched at the start.
+groundwork_cache_skip_paths:
+  - /wp-admin
+  - /wp-login\.php
+  - /wp-cron\.php
+  - /wp-json
+  - /xmlrpc\.php
+  - /cart
+  - /checkout
+  - /my-account
+  - /wc-api
+# A visitor who has one of these cookies always gets a fresh page.
+groundwork_cache_skip_cookies:
+  - wordpress_logged_in
+  - wordpress_sec
+  - wordpress_no_cache
+  - wp-postpass
+  - comment_author
+  - woocommerce_items_in_cart
+  - woocommerce_cart_hash
+  - wp_woocommerce_session
+  - PHPSESSID
+
+# --- Certificates ------------------------------------------------------------------------------
+groundwork_acme_directory: https://acme-v02.api.letsencrypt.org/directory
+groundwork_acme_email: ""
+# Set this to true only if you accept the terms of the certificate authority.
+groundwork_acme_agree_tos: false
+# Path on the server of an extra CA bundle. Only needed for a private or test ACME server.
+groundwork_acme_ca_bundle: ""
+groundwork_hsts_seconds: 2592000
+
+# --- WordPress ---------------------------------------------------------------------------------
+# Version for new sites. Existing sites update themselves.
+groundwork_wordpress_version: "7.2"
+groundwork_wp_cli_version: 3.0.1
+groundwork_wp_cli_sha256: 9fa301a5a49818abc77f5a0c70656978487cefc53150c1abc3ac2562d733a161
+
+# --- Backups -----------------------------------------------------------------------------------
+groundwork_backup_enabled: true
+# A restic repository that is not on this server, for example sftp:user@host:/path or s3:...
+groundwork_backup_repository: ""
+# Encrypts the backups. Without it they cannot be read, so keep a copy outside the server.
+groundwork_backup_password: ""
+# For sftp: the private key, and the known_hosts lines of the backup server.
+groundwork_backup_ssh_key: ""
+groundwork_backup_known_hosts: ""
+# For other storage: variables such as AWS_ACCESS_KEY_ID.
+groundwork_backup_environment: {}
+groundwork_backup_keep: {last: 3, daily: 7, weekly: 4, monthly: 6}
+# Turn off when the storage is append-only and cleans up by itself.
+groundwork_backup_prune: true
+groundwork_backup_schedule: "*-*-* 02:00:00"
+groundwork_drill_schedule: "Sun *-*-* 04:00:00"
+groundwork_check_schedule: "Sat *-*-* 05:00:00"
+# Receives a POST with a short text when a scheduled job fails.
+groundwork_alert_webhook: ""
+# `verify.yml` fails when the last success is older than this.
+groundwork_health_backup_hours: 30
+groundwork_health_drill_days: 9
+
+# File on your computer with the CA certificate, when a private or test ACME server is used.
+# groundwork_verify_ca_path: /path/to/root.pem
+
+# Used by verify.yml. Leave it alone.
+groundwork_validate_only: false

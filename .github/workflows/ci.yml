@@ -1,0 +1,81 @@
+---
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Packages, WordPress and plugins change without a commit here.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: Lint and unit tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: yamllint --strict .
+      - run: ansible-lint --strict
+      - run: ansible-playbook --syntax-check site.yml verify.yml restore.yml
+      - run: shellcheck tests/lab/setup.sh roles/toolkit/files/libexec/*
+      - run: php -l roles/toolkit/files/groundwork-cache.php
+      - run: pytest
+
+  server:
+    name: ${{ matrix.system }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-26.04, ubuntu-24.04, debian-13]
+    env:
+      LAB: /opt/groundwork-venv/bin/python tests/lab/lab.py
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare the lab
+        run: sudo tests/lab/setup.sh
+      - name: Start a clean server, a backup server and a certificate authority
+        run: sudo $LAB up ${{ matrix.system }}
+      - name: Deploy
+        run: sudo $LAB play site.yml
+      - name: Deploy again and expect no changes
+        run: |
+          sudo $LAB play site.yml | tee second-run.log
+          grep -E 'gw-target +: .*changed=0 .*unreachable=0 +failed=0' second-run.log
+      - name: Check the server with one command
+        run: sudo $LAB play verify.yml
+      - name: Attack it, break it, restore it
+        run: sudo /opt/groundwork-venv/bin/pytest tests/external
+      - name: Collect the logs
+        if: failure()
+        run: |
+          sudo incus exec gw-target -- journalctl --no-pager --boot --lines 2000 > journal.log || true
+          sudo incus exec gw-target -- gw health || true
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: logs-${{ matrix.system }}
+          path: "*.log"

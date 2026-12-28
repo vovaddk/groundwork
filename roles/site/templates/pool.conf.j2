@@ -1,0 +1,45 @@
+; {{ ansible_managed }}
+; `gw php-deploy` replaces @SOCKET@ and copies this file into slot a or b.
+[global]
+error_log = syslog
+syslog.ident = php-{{ site.name }}
+daemonize = no
+; Longer than request_terminate_timeout, so a stopping pool finishes every request.
+process_control_timeout = 125s
+
+[{{ site.name }}]
+user = gw-{{ site.name }}
+group = gw-{{ site.name }}
+listen = @SOCKET@
+; The directory of the socket lets only Nginx and the site itself in.
+listen.mode = 0666
+listen.backlog = 511
+
+pm = ondemand
+pm.max_children = {{ site.php_max_children | default(groundwork_php_max_children) }}
+pm.process_idle_timeout = 30s
+pm.max_requests = 1000
+request_terminate_timeout = 120s
+catch_workers_output = yes
+decorate_workers_output = no
+clear_env = yes
+security.limit_extensions = .php
+
+php_admin_flag[log_errors] = on
+php_admin_flag[display_errors] = off
+php_admin_flag[expose_php] = off
+php_admin_flag[allow_url_include] = off
+php_admin_value[memory_limit] = {{ site.php_memory_limit | default(groundwork_php_memory_limit) }}
+php_admin_value[upload_max_filesize] = {{ groundwork_upload_max }}
+php_admin_value[post_max_size] = {{ groundwork_upload_max }}
+php_admin_value[max_execution_time] = 60
+php_admin_value[sendmail_path] = {{ groundwork_php_sendmail }}
+php_admin_value[session.save_path] = /srv/sites/{{ site.name }}/sessions
+php_admin_value[session.gc_probability] = 1
+php_admin_value[session.gc_divisor] = 1000
+php_admin_flag[session.cookie_secure] = on
+php_admin_flag[session.cookie_httponly] = on
+php_admin_value[opcache.memory_consumption] = {{ groundwork_php_opcache_mb }}
+php_admin_value[opcache.interned_strings_buffer] = 16
+php_admin_value[opcache.max_accelerated_files] = 20000
+php_admin_value[opcache.revalidate_freq] = 2

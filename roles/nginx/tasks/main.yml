@@ -1,0 +1,134 @@
+---
+- name: Install Nginx and certbot
+  ansible.builtin.apt:
+    name: [certbot, nginx]
+    state: present
+
+- name: Read the version of Nginx
+  ansible.builtin.command: nginx -v
+  register: groundwork_nginx_version_output
+  changed_when: false
+
+- name: Keep the version of Nginx
+  ansible.builtin.set_fact:
+    groundwork_nginx_version: "{{ groundwork_nginx_version_output.stderr | regex_search('nginx/([0-9.]+)', '\\1') | first }}"
+
+- name: Describe how Nginx is applied
+  ansible.builtin.copy:
+    content: "{{ groundwork_definition | to_nice_json }}\n"
+    dest: /etc/groundwork/services/nginx.json
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    groundwork_definition:
+      paths: [/etc/nginx, /etc/groundwork/tls]
+      validate: [nginx, -t, -q]
+      reload: [systemctl, reload-or-restart, nginx.service]
+      check: [systemctl, is-active, --quiet, nginx.service]
+
+- name: Remember the original configuration
+  ansible.builtin.command: gw baseline nginx
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /etc/nginx/groundwork
+    - /etc/nginx/groundwork/sites
+    - /etc/nginx/groundwork/upstreams
+    - /var/cache/nginx
+    - /var/cache/nginx/groundwork
+
+- name: Write the server-wide configuration
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: /etc/nginx/{{ item.dest }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - {src: nginx.conf.j2, dest: nginx.conf}
+    - {src: cache.conf.j2, dest: groundwork/cache.conf}
+    - {src: default.conf.j2, dest: groundwork/default.conf}
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Rotate the web logs
+  ansible.builtin.template:
+    src: logrotate.j2
+    dest: /etc/logrotate.d/groundwork
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create the directory for the renewal hook
+  ansible.builtin.file:
+    path: /etc/letsencrypt/renewal-hooks/deploy
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Reload Nginx after a certificate renewal
+  ansible.builtin.copy:
+    content: |
+      #!/bin/sh
+      # Managed by groundwork.
+      set -eu
+      nginx -t -q
+      systemctl reload nginx.service
+    dest: /etc/letsencrypt/renewal-hooks/deploy/groundwork
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create the directory for the settings of the renewal
+  ansible.builtin.file:
+    path: /etc/systemd/system/certbot.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Report failed renewals, and trust a private CA if there is one
+  ansible.builtin.template:
+    src: certbot.conf.j2
+    dest: /etc/systemd/system/certbot.service.d/groundwork.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: groundwork_certbot_unit
+
+- name: Write the settings for certificates
+  ansible.builtin.copy:
+    content: "{{ groundwork_acme_settings | to_nice_json }}\n"
+    dest: /etc/groundwork/acme.json
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    groundwork_acme_settings:
+      agree_tos: "{{ groundwork_acme_agree_tos | bool }}"
+      ca_bundle: "{{ groundwork_acme_ca_bundle }}"
+      directory: "{{ groundwork_acme_directory }}"
+      email: "{{ groundwork_acme_email }}"
+
+- name: Start Nginx and the renewal timer at boot
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: "{{ groundwork_certbot_unit is changed }}"
+  loop: [nginx.service, certbot.timer]
+
+- name: Load the configuration
+  ansible.builtin.command: gw apply nginx
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'

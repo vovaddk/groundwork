@@ -1,0 +1,9 @@
+---
+# Derived values. Not meant to be changed.
+groundwork_supported_systems: ["Ubuntu 26.04", "Ubuntu 24.04", "Debian 13"]
+groundwork_absent_sites: "{{ groundwork_sites | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent') | list }}"
+groundwork_present_sites: "{{ groundwork_sites | difference(groundwork_absent_sites) }}"
+groundwork_all_domains: >-
+  {{ (groundwork_sites | map(attribute='domain') | list)
+     + (groundwork_sites | selectattr('aliases', 'defined') | map(attribute='aliases') | flatten) }}
+groundwork_php_versions: "{{ groundwork_present_sites | map(attribute='php', default=groundwork_php_default) | map('string') | unique | sort }}"

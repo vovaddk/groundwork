@@ -1,0 +1,7 @@
+#!/bin/sh
+# Run the due WordPress events of one site. The unit already runs as the user of that site.
+set -eu
+site="$1"
+version="$(cat "/etc/groundwork/php-version/${site}")"
+exec "/usr/bin/php${version}" /usr/local/lib/groundwork/wp-cli.phar \
+    "--path=/srv/sites/${site}/public" cron event run --due-now --quiet

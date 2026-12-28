@@ -1,0 +1,157 @@
+# {{ ansible_managed }}
+{% set names = ([site.domain] + site.aliases | default([])) | join(' ') %}
+{% set http2_directive = groundwork_nginx_version is version('1.25.1', '>=') %}
+{% set skip_paths = site.cache_skip_paths | default([]) %}
+{% set skip_cookies = site.cache_skip_cookies | default([]) %}
+fastcgi_cache_path /var/cache/nginx/groundwork/{{ site.name }} levels=1:2 keys_zone=gw_{{ site.name }}:10m
+    max_size={{ groundwork_cache_max_size }} inactive=24h use_temp_path=off;
+
+map $uri $gw_skip_path_{{ site.name }} {
+    default 0;
+{% if skip_paths %}
+    "~*^(/index\.php)?(/[a-z][a-z](-[a-z]+)?)?({{ skip_paths | join('|') }})(/|$)" 1;
+{% endif %}
+}
+
+map $http_cookie $gw_skip_cookie_{{ site.name }} {
+    default 0;
+{% if skip_cookies %}
+    "~*({{ skip_cookies | map('regex_escape') | join('|') }})" 1;
+{% endif %}
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name {{ names }};
+    access_log /var/log/groundwork/nginx/{{ site.name }}.access.log groundwork;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/lib/groundwork/acme;
+        default_type text/plain;
+    }
+
+    location / {
+        return 301 https://{{ site.domain }}$request_uri;
+    }
+}
+{% if site.aliases | default([]) %}
+
+server {
+    listen 443 ssl{{ '' if http2_directive else ' http2' }};
+    listen [::]:443 ssl{{ '' if http2_directive else ' http2' }};
+{% if http2_directive %}
+    http2 on;
+{% endif %}
+    server_name {{ site.aliases | join(' ') }};
+    ssl_certificate /etc/groundwork/tls/{{ site.name }}/fullchain.pem;
+    ssl_certificate_key /etc/groundwork/tls/{{ site.name }}/privkey.pem;
+    access_log /var/log/groundwork/nginx/{{ site.name }}.access.log groundwork;
+    return 301 https://{{ site.domain }}$request_uri;
+}
+{% endif %}
+
+server {
+    listen 443 ssl{{ '' if http2_directive else ' http2' }};
+    listen [::]:443 ssl{{ '' if http2_directive else ' http2' }};
+{% if http2_directive %}
+    http2 on;
+{% endif %}
+    server_name {{ site.domain }};
+    ssl_certificate /etc/groundwork/tls/{{ site.name }}/fullchain.pem;
+    ssl_certificate_key /etc/groundwork/tls/{{ site.name }}/privkey.pem;
+
+    root /srv/sites/{{ site.name }}/public;
+    index index.php;
+    # A hacked site could otherwise link to the files of another site and let Nginx, which reads
+    # them all, serve them. The owner of the link and of the file must be the same.
+    disable_symlinks if_not_owner from=/srv/sites;
+
+    access_log /var/log/groundwork/nginx/{{ site.name }}.access.log groundwork;
+    error_log /var/log/groundwork/nginx/{{ site.name }}.error.log warn;
+
+    add_header Strict-Transport-Security "max-age={{ groundwork_hsts_seconds }}" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header X-Groundwork-Cache $upstream_cache_status always;
+
+    # Evaluated here, before an internal redirect turns $uri into /index.php. Nginx remembers the
+    # value of a map for the rest of the request.
+    set $gw_skip_paths "$gw_skip_path$gw_skip_path_{{ site.name }}";
+
+    # A named location: any other internal redirect would run into the same check again.
+    error_page 503 @maintenance;
+    if (-f /var/lib/groundwork/maintenance/{{ site.name }}) {
+        return 503;
+    }
+    location @maintenance {
+        default_type text/html;
+        add_header Retry-After 120 always;
+        return 503 "<!doctype html><title>Maintenance</title><p>The site is being restored. Please try again in a few minutes.</p>";
+    }
+
+    location / {
+        try_files $uri $uri/ /index.php?$args;
+    }
+
+    # Hidden files such as .git and .env, but not .well-known.
+    location ~ /\.(?!well-known/) {
+        deny all;
+    }
+
+    location ~* ^/(wp-config[^/]*|readme\.html|license\.txt|wp-content/debug\.log)$ {
+        deny all;
+    }
+
+    # Uploaded files are data. They must never run as PHP.
+    location ~* ^/wp-content/(uploads|files|upgrade)/.*\.(php|phtml|phar)$ {
+        deny all;
+    }
+{% if not site.xmlrpc | default(false) %}
+
+    location = /xmlrpc.php {
+        access_log /var/log/groundwork/nginx/login.log login;
+        deny all;
+    }
+{% endif %}
+
+    location = /wp-login.php {
+        limit_req zone=gw_login burst=10 nodelay;
+        access_log /var/log/groundwork/nginx/{{ site.name }}.access.log groundwork;
+        access_log /var/log/groundwork/nginx/login.log login;
+        include /etc/nginx/fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_param HTTP_PROXY "";
+        fastcgi_pass gw_{{ site.name }};
+    }
+
+    location ~* \.(avif|css|gif|ico|jpe?g|js|mp4|pdf|png|svg|webm|webp|woff2?)$ {
+        try_files $uri /index.php?$args;
+        expires 30d;
+        access_log off;
+    }
+
+    location ~ \.php$ {
+        try_files $uri =404;
+        include /etc/nginx/fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        # httpoxy: a "Proxy" request header must not become the HTTP_PROXY variable.
+        fastcgi_param HTTP_PROXY "";
+        fastcgi_pass gw_{{ site.name }};
+        fastcgi_read_timeout 120s;
+        fastcgi_buffers 16 16k;
+        fastcgi_buffer_size 32k;
+
+        fastcgi_cache gw_{{ site.name }};
+        # The method is part of the key: a HEAD answer has no body and must not replace the page.
+        fastcgi_cache_key "$scheme|$request_method|$host|$request_uri";
+        fastcgi_cache_valid 200 301 {{ site.cache_ttl | default(groundwork_cache_ttl) }};
+        fastcgi_cache_valid 404 1m;
+        fastcgi_cache_lock on;
+        fastcgi_cache_use_stale error timeout updating http_500 http_503;
+        fastcgi_cache_background_update on;
+        fastcgi_cache_bypass $gw_skip_cookie $gw_skip_cookie_{{ site.name }} $gw_skip_path $gw_skip_path_{{ site.name }} $gw_skip_args $gw_skip_method $gw_skip_authorization;
+        fastcgi_no_cache $gw_skip_cookie $gw_skip_cookie_{{ site.name }} $gw_skip_path $gw_skip_path_{{ site.name }} $gw_skip_args $gw_skip_method $gw_skip_authorization;
+    }
+}

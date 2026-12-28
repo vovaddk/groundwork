@@ -1,0 +1,9 @@
+#!/bin/sh
+# Started after every run of dpkg. Another run may end while this one works, hence the loop.
+set -eu
+failed=0
+while [ -e /run/gw-php-refresh ]; do
+    rm -f /run/gw-php-refresh
+    /usr/local/sbin/gw php-refresh || failed=1
+done
+exit "$failed"

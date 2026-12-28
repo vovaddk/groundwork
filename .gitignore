@@ -1,0 +1,12 @@
+/.impeccable/
+/.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.ansible/
+*.retry
+# Only the example belongs into the repository.
+/inventory/*
+!/inventory/example/
+vault.yml
+.vault-password*

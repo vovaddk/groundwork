@@ -1,0 +1,11 @@
+---
+# Checks a deployed server from the inside and from the outside. Changes nothing.
+- name: Verify a groundwork server
+  hosts: wordpress
+  become: true
+  gather_facts: false
+  roles:
+    - role: config
+      vars:
+        groundwork_validate_only: true
+    - role: verify

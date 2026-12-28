@@ -1,0 +1,25 @@
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["roles/toolkit/files", "tests/lab", "tests/external"]
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "PTH", "RUF", "S", "SIM", "UP", "W"]
+ignore = [
+    "E501",    # the formatter decides about line length
+    "PTH",     # os functions are used where their exact behaviour matters
+    "S101",    # assert
+    "S103",    # the restore directory has to be passable for the user of the site
+    "S202",    # only archives written by the tools themselves are unpacked
+    "S603",    # subprocess without a shell is what we want
+    "S606",    # exec replaces the process on purpose
+    "S607",    # programs are found through the PATH of root
+    "S608",    # names in SQL are checked against a pattern, values never come from users
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "UP031"]
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers"
+testpaths = ["tests/unit"]

@@ -1,0 +1,34 @@
+# What the code of a site may touch. Unix permissions already separate the sites. This is the
+# second wall: here the directories of the other sites do not even exist.
+User=gw-{{ sandbox_site }}
+Group=gw-{{ sandbox_site }}
+UMask=0027
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+TemporaryFileSystem=/srv/sites:ro
+BindPaths=/srv/sites/{{ sandbox_site }}
+InaccessiblePaths=-/etc/groundwork/secrets -/etc/groundwork/tls -/etc/letsencrypt
+InaccessiblePaths=-/var/lib/groundwork -/var/cache/nginx -/var/cache/groundwork -/var/log
+# The metadata service of cloud providers hands out credentials. Sites have no business there.
+IPAddressDeny=169.254.0.0/16

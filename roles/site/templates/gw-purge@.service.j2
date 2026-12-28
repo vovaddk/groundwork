@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Empty the page cache of %i
+# Publishing many posts in a row is normal and must not disable the unit.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+ExecStart=/usr/local/lib/groundwork/purge %i
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/sites/%i/signal /var/cache/nginx/groundwork/%i

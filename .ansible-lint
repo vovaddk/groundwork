@@ -1,0 +1,7 @@
+---
+profile: production
+offline: true
+exclude_paths: [tests/, .github/]
+skip_list:
+  # All settings start with groundwork_, because users set them in one place, not per role.
+  - var-naming[no-role-prefix]

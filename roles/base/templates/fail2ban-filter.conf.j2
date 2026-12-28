@@ -1,0 +1,8 @@
+# {{ ansible_managed }}
+# WordPress answers a failed login with 200 and a successful one with 302.
+[Definition]
+failregex = ^\s*<HOST> POST /wp-login\.php 200$
+            ^\s*<HOST> POST /wp-login\.php 429$
+            ^\s*<HOST> POST /xmlrpc\.php \d+$
+ignoreregex =
+datepattern = {^LN-BEG}

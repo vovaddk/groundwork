@@ -1,0 +1,7 @@
+-r requirements.txt
+ansible-lint==26.11.1
+yamllint==1.38.0
+ruff==0.17.8
+pytest==9.2.0
+requests==2.34.2
+cryptography==51.0.1

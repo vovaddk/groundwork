@@ -1,0 +1,4 @@
+# {{ ansible_managed }}
+# `gw wp` passes these lines to systemd-run and puts the name of the site in.
+{% set sandbox_site = '@SITE@' %}
+{% include 'sandbox.j2' %}

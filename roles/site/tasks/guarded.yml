@@ -1,0 +1,10 @@
+---
+# A hacked or broken site must not hold up the sites after it.
+- name: Set up one site ({{ site.name }})
+  block:
+    - name: Set up the site ({{ site.name }})
+      ansible.builtin.include_tasks: present.yml
+  rescue:
+    - name: Remember that the site failed ({{ site.name }})
+      ansible.builtin.set_fact:
+        groundwork_failed_sites: "{{ groundwork_failed_sites | default([]) + [site.name ~ ': ' ~ ansible_failed_task.name] }}"

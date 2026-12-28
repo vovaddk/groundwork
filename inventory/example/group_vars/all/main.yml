@@ -1,0 +1,24 @@
+---
+# A server with two sites. Every other setting and its default is in roles/config/defaults/main.yml.
+groundwork_sites:
+  - name: blog
+    domain: blog.example.com
+    aliases: [www.blog.example.com]
+    php: "8.4"
+    title: Blog
+    admin_email: editor@example.com
+
+  - name: shop
+    domain: shop.example.com
+    php: "8.5"
+    title: Shop
+    admin_email: owner@example.com
+    # The shop has translated page addresses, which the default rules do not know.
+    cache_skip_paths: [/koshyk, /oformlennia]
+    php_max_children: 16
+
+groundwork_acme_email: ops@example.com
+# Read the terms of Let's Encrypt first: https://letsencrypt.org/repository/
+groundwork_acme_agree_tos: false
+
+groundwork_backup_repository: sftp:vault@backup.example.com:/repository

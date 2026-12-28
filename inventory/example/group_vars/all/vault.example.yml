@@ -1,0 +1,21 @@
+---
+# Copy this file to vault.yml, replace every value, then encrypt it:
+#   ansible-vault encrypt inventory/production/group_vars/all/vault.yml
+# The playbook refuses to run with the values below.
+groundwork_site_secrets:
+  blog:
+    admin_password: replace-me
+    # openssl rand -base64 48
+    salt_seed: replace-me
+  shop:
+    admin_password: replace-me
+    salt_seed: replace-me
+
+# Without this password nobody can read the backups. Keep a copy outside the server.
+groundwork_backup_password: replace-me
+# ssh-keygen -t ed25519 -f backup_key
+groundwork_backup_ssh_key: |
+  replace-me
+# ssh-keyscan -t ed25519 backup.example.com, compared with the fingerprint of the provider
+groundwork_backup_known_hosts: |
+  replace-me

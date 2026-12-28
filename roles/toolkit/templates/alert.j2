@@ -1,0 +1,11 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# Called by systemd when a scheduled job fails.
+set -eu
+message="groundwork on $(hostname): $1 failed. Details: journalctl -u $1"
+logger --priority daemon.err --tag groundwork "$message"
+{% if groundwork_alert_webhook %}
+curl --silent --show-error --fail --max-time 20 --retry 3 \
+    --header 'Content-Type: text/plain; charset=utf-8' --data-binary "$message" \
+    {{ groundwork_alert_webhook | quote }} >/dev/null
+{% endif %}

@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+PubkeyAuthentication yes
+# Root may only log in, with a key, when that is how this server is managed.
+PermitRootLogin {{ 'prohibit-password' if groundwork_login.stdout == 'root' else 'no' }}
+# The users of the sites run PHP. Even without a shell, a login would let them forward ports.
+DenyUsers gw-*
+MaxAuthTries 4
+LoginGraceTime 30
+X11Forwarding no
+AllowAgentForwarding no
+ClientAliveInterval 120

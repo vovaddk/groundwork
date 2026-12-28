@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+[mariadbd]
+# Everything runs on this server, so MariaDB does not listen on the network at all.
+skip-networking
+socket = /run/mysqld/mysqld.sock
+character-set-server = utf8mb4
+collation-server = utf8mb4_unicode_ci
+innodb_buffer_pool_size = {{ groundwork_mariadb_buffer_pool }}
+max_connections = {{ groundwork_mariadb_max_connections }}
+# Users must not read or write files on the server through SQL.
+local_infile = OFF
+secure_file_priv = /var/lib/mysql-files-disabled
+slow_query_log = ON
+slow_query_log_file = /var/log/mysql/slow.log
+long_query_time = 2
+# The default is a day. A hacked site could lock its tables and hold up its own backup that long.
+lock_wait_timeout = 300

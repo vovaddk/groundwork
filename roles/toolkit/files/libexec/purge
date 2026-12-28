@@ -1,0 +1,14 @@
+#!/bin/sh
+# Empty the page cache of one site. Runs as the Nginx user.
+# The request is removed first: a page published during the purge triggers another one.
+set -eu
+site="$1"
+cd "/srv/sites/${site}/signal"
+# A hacked site can put something there that this user may not delete. Moved away, it does not
+# start this unit again and again.
+rm -f -- purge 2>/dev/null || mv -T -- purge ".rejected-$$"
+empty() { find "/var/cache/nginx/groundwork/${site}" -mindepth 1 -type f -delete; }
+empty
+# A page that was being built during the change may be stored a moment later.
+sleep 2
+empty

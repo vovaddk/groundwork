@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Read stored backup data back
+Wants=network-online.target
+After=network-online.target mariadb.service
+OnFailure=gw-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gw backup-check
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=yes

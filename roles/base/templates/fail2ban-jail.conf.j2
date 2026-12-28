@@ -1,0 +1,24 @@
+# {{ ansible_managed }}
+[DEFAULT]
+banaction = nftables-multiport
+banaction_allports = nftables-allports
+ignoreip = 127.0.0.1/8 ::1 {{ groundwork_trusted_networks | join(' ') }}
+findtime = 10m
+bantime = 1h
+bantime.increment = true
+bantime.maxtime = 1w
+
+[sshd]
+enabled = true
+backend = systemd
+port = {{ groundwork_ssh_ports | join(',') }}
+maxretry = 5
+
+[groundwork-login]
+enabled = true
+backend = auto
+filter = groundwork-login
+port = http,https
+# One file for all sites: fail2ban resolves a pattern only once, when it starts.
+logpath = /var/log/groundwork/nginx/login.log
+maxretry = 10

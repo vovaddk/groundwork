@@ -1,0 +1,14 @@
+[Unit]
+Description=Undo SSH and firewall changes that were never confirmed
+DefaultDependencies=no
+RequiresMountsFor=/etc /var/lib/groundwork /usr/local
+After=local-fs.target
+Before=nftables.service ssh.service ssh.socket sysinit.target
+ConditionDirectoryNotEmpty=/var/lib/groundwork/pending
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gw revert-pending
+
+[Install]
+WantedBy=sysinit.target

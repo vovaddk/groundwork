@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+[Journal]
+Storage=persistent
+SystemMaxUse={{ groundwork_journal_max_size }}
+MaxRetentionSec={{ groundwork_log_retention_days }}day

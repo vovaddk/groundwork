@@ -1,0 +1,115 @@
+---
+- name: Install the base packages
+  ansible.builtin.apt:
+    name: [fail2ban, logrotate, python3-systemd, unattended-upgrades]
+    state: present
+
+- name: Install security updates automatically
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/apt/apt.conf.d/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [20auto-upgrades, 52groundwork-upgrades]
+
+- name: Harden the network stack
+  ansible.builtin.copy:
+    src: 60-groundwork.conf
+    dest: /etc/sysctl.d/60-groundwork.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Load the kernel settings
+  # A container may not own every key, so unknown and read-only ones are skipped.
+  ansible.builtin.command: sysctl --ignore --load /etc/sysctl.d/60-groundwork.conf
+  changed_when: false
+  failed_when: false
+
+- name: Create the directory for journald settings
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Limit the size of the journal
+  ansible.builtin.template:
+    src: journald.conf.j2
+    dest: /etc/systemd/journald.conf.d/groundwork.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Describe how the journal and fail2ban are applied
+  ansible.builtin.copy:
+    content: "{{ item.definition | to_nice_json }}\n"
+    dest: /etc/groundwork/services/{{ item.name }}.json
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - name: journald
+      definition:
+        paths: [/etc/systemd/journald.conf.d]
+        reload: [systemctl, restart, systemd-journald.service]
+        check: [systemctl, is-active, --quiet, systemd-journald.service]
+    - name: fail2ban
+      definition:
+        paths: [/etc/fail2ban/jail.d, /etc/fail2ban/filter.d/groundwork-login.conf]
+        validate: [fail2ban-client, --test]
+        reload: [systemctl, restart, fail2ban.service]
+        check: [fail2ban-client, ping]
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Remember the original configuration
+  ansible.builtin.command: gw baseline {{ item }}
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+  loop: [journald, fail2ban]
+
+- name: Create the web log directory watched by fail2ban
+  ansible.builtin.file:
+    path: /var/log/groundwork/nginx
+    state: directory
+    owner: root
+    # Nginx workers open the new files after a rotation. Sites must not read the logs of others.
+    group: www-data
+    mode: "0750"
+
+- name: Create the login log of all sites, so fail2ban can start before the first site exists
+  ansible.builtin.copy:
+    content: ""
+    dest: /var/log/groundwork/nginx/login.log
+    force: false
+    owner: root
+    group: www-data
+    mode: "0640"
+
+- name: Ban addresses that guess passwords
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: /etc/fail2ban/{{ item.dest }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - {src: fail2ban-filter.conf.j2, dest: filter.d/groundwork-login.conf}
+    - {src: fail2ban-jail.conf.j2, dest: jail.d/zz-groundwork.conf}
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Apply the configuration
+  ansible.builtin.command: gw apply {{ item }}
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+  loop: [journald, fail2ban]
+
+- name: Start fail2ban at boot
+  ansible.builtin.systemd_service:
+    name: fail2ban.service
+    enabled: true
+    state: started

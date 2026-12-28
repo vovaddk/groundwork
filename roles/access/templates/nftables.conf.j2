@@ -1,0 +1,54 @@
+#!/usr/sbin/nft -f
+# {{ ansible_managed }}
+# Only this table is replaced. Tables of fail2ban and others stay as they are.
+table inet groundwork
+delete table inet groundwork
+
+table inet groundwork {
+{% for family, pattern in [('ipv4', '^[0-9.]+(/[0-9]+)?$'), ('ipv6', '^[0-9a-fA-F:.]*:[0-9a-fA-F:.]*(/[0-9]+)?$')] %}
+{% set networks = groundwork_ssh_networks | select('match', pattern) | list %}
+{% if networks %}
+    set ssh_{{ family }} {
+        type {{ family }}_addr
+        flags interval
+        auto-merge
+        elements = { {{ networks | join(', ') }} }
+    }
+{% endif %}
+{% endfor %}
+
+    chain input {
+        type filter hook input priority filter; policy drop;
+
+        ct state established,related accept
+        ct state invalid drop
+        iifname "lo" accept
+
+        ip protocol icmp accept
+        meta l4proto ipv6-icmp accept
+        # DHCPv6 answers come from a different address than the request went to.
+        ip6 saddr fe80::/10 udp dport 546 accept
+
+{% set ports = '{ ' ~ groundwork_ssh_ports | join(', ') ~ ' }' %}
+{% if groundwork_ssh_networks %}
+{% if groundwork_ssh_networks | select('match', '^[0-9.]+(/[0-9]+)?$') | list %}
+        ip saddr @ssh_ipv4 tcp dport {{ ports }} accept
+{% endif %}
+{% if groundwork_ssh_networks | select('search', ':') | list %}
+        ip6 saddr @ssh_ipv6 tcp dport {{ ports }} accept
+{% endif %}
+{% else %}
+        tcp dport {{ ports }} accept
+{% endif %}
+        tcp dport { 80, 443 } accept
+{% for rule in groundwork_firewall_extra_rules %}
+        {{ rule }}
+{% endfor %}
+
+        limit rate 6/minute log prefix "groundwork-drop: "
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy accept;
+    }
+}

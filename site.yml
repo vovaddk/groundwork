@@ -1,0 +1,20 @@
+---
+# Turns a clean server into WordPress hosting. Safe to run again at any time.
+- name: Deploy groundwork
+  hosts: wordpress
+  become: true
+  gather_facts: true
+  # A server that fails stops being changed, the others continue.
+  any_errors_fatal: false
+  roles:
+    - role: config
+    - role: toolkit
+    - role: access
+    - role: base
+    - role: nginx
+    - role: php
+    - role: mariadb
+    - role: redis
+    - role: backup
+    - role: site
+    - role: verify

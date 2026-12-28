@@ -1,0 +1,52 @@
+---
+- name: Install MariaDB
+  ansible.builtin.apt:
+    name: [mariadb-client, mariadb-server]
+    state: present
+
+- name: Describe how MariaDB is applied
+  ansible.builtin.copy:
+    content: "{{ groundwork_definition | to_nice_json }}\n"
+    dest: /etc/groundwork/services/mariadb.json
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    groundwork_definition:
+      paths: [/etc/mysql/mariadb.conf.d]
+      # Reads every option file and refuses unknown settings, without starting a server.
+      validate: [sh, -c, "mariadbd --user=mysql --help --verbose > /dev/null"]
+      reload: [systemctl, restart, mariadb.service]
+      check: [mariadb-admin, --socket=/run/mysqld/mysqld.sock, ping]
+
+- name: Remember the original configuration
+  ansible.builtin.command: gw baseline mariadb
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+
+- name: Create the empty directory SQL is confined to
+  ansible.builtin.file:
+    path: /var/lib/mysql-files-disabled
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Write the configuration
+  ansible.builtin.template:
+    src: groundwork.cnf.j2
+    dest: /etc/mysql/mariadb.conf.d/90-groundwork.cnf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Load the configuration
+  ansible.builtin.command: gw apply mariadb
+  register: groundwork_result
+  changed_when: groundwork_result.stdout_lines[-1] == 'changed'
+
+- name: Start MariaDB at boot
+  ansible.builtin.systemd_service:
+    name: mariadb.service
+    enabled: true
+    state: started

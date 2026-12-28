@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+# dpkg creates the file. A path unit looks again when its service ends, so a file that appears in
+# the last moment of a run is not missed.
+[Unit]
+Description=Watch for upgraded PHP packages
+
+[Path]
+PathExists=/run/gw-php-refresh
+
+[Install]
+WantedBy=multi-user.target

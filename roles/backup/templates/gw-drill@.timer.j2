@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Prove every week that the backup of %i can be restored
+
+[Timer]
+OnCalendar={{ groundwork_drill_schedule }}
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

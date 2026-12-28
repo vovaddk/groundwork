@@ -1,0 +1,34 @@
+# {{ ansible_managed }}
+# A page is stored only when all three layers agree:
+#   1. the request: no session cookie, no private path, no query string (this file);
+#   2. the response: no Set-Cookie, no "Cache-Control: private/no-store" (built into Nginx, and
+#      never switched off here with fastcgi_ignore_headers);
+#   3. the status: 200, 301 and, for a minute, 404.
+
+map $http_cookie $gw_skip_cookie {
+    default 0;
+    "~*({{ groundwork_cache_skip_cookies | map('regex_escape') | join('|') }})" 1;
+}
+
+# $uri is decoded and normalised, so /%63art/ and //cart/ are recognised as well. An optional
+# /index.php and a language prefix such as /uk or /pt-br may come first.
+map $uri $gw_skip_path {
+    default 0;
+    "~*^(/index\.php)?(/[a-z][a-z](-[a-z]+)?)?({{ groundwork_cache_skip_paths | join('|') }})(/|$)" 1;
+}
+
+map $args $gw_skip_args {
+    default 1;
+    "" 0;
+}
+
+map $request_method $gw_skip_method {
+    default 1;
+    GET 0;
+    HEAD 0;
+}
+
+map $http_authorization $gw_skip_authorization {
+    default 1;
+    "" 0;
+}

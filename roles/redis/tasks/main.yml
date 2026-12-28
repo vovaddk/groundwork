@@ -1,0 +1,32 @@
+---
+# Redis has no real separation between databases or users of one server: any client can fill the
+# memory or see the load of the others. A process per site costs a few megabytes and has none of
+# these problems.
+- name: Keep the packaged Redis server off
+  ansible.builtin.file:
+    src: /dev/null
+    dest: /etc/systemd/system/redis-server.service
+    state: link
+    force: true
+    # No owner here: Ansible would change the owner of /dev/null itself.
+
+- name: Tell systemd about it
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Install Redis
+  ansible.builtin.apt:
+    name: [redis-server, redis-tools]
+    state: present
+
+- name: Install the unit for the Redis server of a site
+  ansible.builtin.template:
+    src: gw-redis@.service.j2
+    dest: /etc/systemd/system/gw-redis@.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Tell systemd about the unit
+  ansible.builtin.systemd_service:
+    daemon_reload: true

@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+[Unit]
+Description=WordPress events of %i
+After=mariadb.service
+ConditionPathExists=!/var/lib/groundwork/maintenance/%i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/groundwork/wp-cron %i
+Environment=HOME=/srv/sites/%i/home
+# WP-CLI would load any PHP file named in the home directory, before WordPress starts.
+Environment=WP_CLI_CONFIG_PATH=/dev/null WP_CLI_PACKAGES_DIR=/usr/local/lib/groundwork/wp-cli-packages
+TimeoutStartSec=15min
+MemoryMax=512M
+{% set sandbox_site = '%i' %}
+{% include 'roles/toolkit/templates/sandbox.j2' %}

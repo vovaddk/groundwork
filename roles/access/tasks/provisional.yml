@@ -1,0 +1,34 @@
+---
+- name: Apply the change for a limited time ({{ groundwork_service }})
+  ansible.builtin.command: gw apply {{ groundwork_service }} --confirm {{ groundwork_confirm_seconds }}
+  register: groundwork_provisional
+  changed_when: groundwork_provisional.stdout_lines[-1] == 'changed'
+
+- name: Prove that a new connection works ({{ groundwork_service }}) # noqa: no-handler
+  # A handler would run at the end, long after the server has undone the change.
+  when: groundwork_provisional is changed
+  block:
+    - name: Close the open connection ({{ groundwork_service }})
+      ansible.builtin.meta: reset_connection
+
+    - name: Open a new one ({{ groundwork_service }})
+      ansible.builtin.wait_for_connection:
+        connect_timeout: 5
+        sleep: 2
+        timeout: "{{ (groundwork_confirm_seconds * 2 / 3) | int }}"
+
+    - name: Keep the change ({{ groundwork_service }})
+      ansible.builtin.command: gw confirm {{ groundwork_service }}
+      changed_when: true
+  rescue:
+    - name: Wait until the server has undone the change ({{ groundwork_service }})
+      ansible.builtin.wait_for_connection:
+        connect_timeout: 5
+        sleep: 3
+        timeout: "{{ groundwork_confirm_seconds + 60 }}"
+
+    - name: Stop here ({{ groundwork_service }})
+      ansible.builtin.fail:
+        msg: >-
+          The new {{ groundwork_service }} configuration would have locked you out. The server has gone back to the
+          previous one and is reachable again. Nothing else was changed.
