@@ -159,11 +159,14 @@ def test_table_names_that_could_break_out_of_sql_are_refused(monkeypatch, name):
 
 
 @pytest.mark.parametrize("password", ["s3cret", "s3cret/with@signs", "s3cret%2Fwith%40signs"])
-@pytest.mark.parametrize("more", [0, 1960])  # 1960: the text is cut inside the address
-def test_the_address_of_the_backups_does_not_leak_its_password(root, monkeypatch, password, more):
+@pytest.mark.parametrize("long", [False, True])
+def test_the_address_of_the_backups_does_not_leak_its_password(root, monkeypatch, password, long):
     address = f"rest:https://vault:{password}@backup.example.com/groundwork"
     settings = {"repository": address, "environment": {"AWS_SECRET_ACCESS_KEY": "k3y/of+storage"}}
-    text = f"{address} {unquote(password)} k3y/of+storage k3y%2Fof%2Bstorage" + "." * more
+    text = f"{address} {unquote(password)} k3y/of+storage k3y%2Fof%2Bstorage "
+    text += 'invalid port ":s3cret" after host'
+    if long:  # only the last 2000 characters are shown, and they begin inside the password
+        text = text.ljust(2000 + len("rest:https://vault:s3c"), ".")
     seen = {}
 
     def failing_restic(command, *, env, **options):
@@ -177,8 +180,8 @@ def test_the_address_of_the_backups_does_not_leak_its_password(root, monkeypatch
     assert "s3cret" not in " ".join(seen["command"])
     assert seen["env"]["RESTIC_REPOSITORY"] == address
     shown = str(caught.value).split("exited with", 1)[1]
-    assert not any(part in shown for part in ("s3cret", "signs", "k3y", "storage"))
-    if not more:
+    assert not any(part in shown for part in ("ret", "signs", "k3y", "storage"))
+    if not long:
         assert "https://***@backup.example.com" in shown
 
 

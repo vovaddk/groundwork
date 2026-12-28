@@ -83,6 +83,9 @@ def _redact(text: str, settings: dict[str, Any]) -> str:
     _, _, rest = settings["repository"].partition("://")
     login = rest.rpartition("@")[0]
     known = {login, login.partition(":")[2], *map(str, settings.get("environment", {}).values())}
+    # A password with a bare slash splits the address in the wrong place, and the error quotes a
+    # part of it: invalid port ":s3cret" after host.
+    known |= {part for form in (login, unquote(login)) for part in re.split(r"[/?#@:]", form)}
     known |= {change(secret) for secret in known for change in (unquote, quote, quote_plus)}
     # The longest first: a short one could be a part of it, and its rest would stay.
     for secret in sorted(known, key=len, reverse=True):
