@@ -156,6 +156,23 @@ def test_table_names_that_could_break_out_of_sql_are_refused(monkeypatch, name):
         backup.table_names("wp_blog")
 
 
+def test_the_address_of_the_backups_does_not_leak_its_password(root, monkeypatch):
+    address = "rest:https://vault:s3cret@backup.example.com/groundwork"
+    seen = {}
+
+    def fake_run(command, *, env, **_):
+        seen.update(command=command, env=env)
+        raise GwError(f"exit code 1: unable to open repository at {address}")
+
+    monkeypatch.setattr(backup, "run", fake_run)
+    with pytest.raises(GwError) as caught:
+        backup.restic({"repository": address}, ["check"])
+    assert "s3cret" not in " ".join(seen["command"])
+    assert seen["env"]["RESTIC_REPOSITORY"] == address
+    assert "https://***@backup.example.com" in str(caught.value)
+    assert caught.value.__suppress_context__
+
+
 def test_an_empty_site_does_not_bury_older_backups(root, monkeypatch):
     monkeypatch.setattr(backup, "_snapshots", lambda _: [{"id": "1", "time": "2026"}])
     with pytest.raises(GwError, match="already has backups"):

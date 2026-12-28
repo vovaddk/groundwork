@@ -132,14 +132,33 @@ def test_old_backups_expire(server):
     )
 
 
+LISTENS = "grep -hq ':0016 [0-9A-F]*:0000 0A' /proc/net/tcp /proc/net/tcp6"
+
+
 def test_an_unreachable_storage_server_is_reported(server):
-    lab.inside(lab.STORAGE, "rc-service sshd stop")
+    # In CI a backup went through although `rc-service` had stopped sshd, so look at the port.
+    lab.inside(
+        lab.STORAGE,
+        f"""
+        rc-service sshd stop
+        for try in $(seq 20); do {LISTENS} || exit 0; pkill -x sshd || true; sleep 0.5; done
+        echo 'sshd still listens:' >&2; ps >&2; exit 1
+        """,
+    )
     try:
         output = server("timeout 100 gw backup blog", check=False)
         assert "changed" not in output.splitlines()
         assert "restic" in output and "failed" in output
     finally:
-        lab.inside(lab.STORAGE, "rc-service sshd start")
+        lab.inside(
+            lab.STORAGE,
+            f"""
+            rc-service sshd zap
+            rc-service sshd start
+            for try in $(seq 20); do {LISTENS} && exit 0; sleep 0.5; done
+            exit 1
+            """,
+        )
     server("gw backup blog")
 
 

@@ -35,7 +35,8 @@
     mode: "0644"
 
 - name: Look for a PHP package of the new repository
-  ansible.builtin.command: apt-cache show php{{ groundwork_php_versions | last }}-fpm
+  # Debian 13 has PHP 8.4 of its own, so finding a package is not enough: its origin counts.
+  ansible.builtin.command: apt-cache madison php{{ groundwork_php_versions | last }}-fpm
   register: groundwork_php_known
   changed_when: false
   failed_when: false
@@ -43,7 +44,7 @@
 - name: Read the package lists again
   ansible.builtin.apt:
     update_cache: true
-  when: groundwork_php_known.rc != 0
+  when: "'packages.sury.org' not in groundwork_php_known.stdout"
 
 - name: Keep the packaged PHP pools off
   # They run as www-data, the one user that may read the files of every site.

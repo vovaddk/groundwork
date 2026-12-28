@@ -46,7 +46,7 @@ def restic(
     settings: dict[str, Any], args: list[str], *, prefix: Sequence[str] = (), **kwargs: Any
 ) -> str:
     secrets = common.ETC / "secrets"
-    command = ["restic", "--repo", settings["repository"], "--retry-lock", "10m"]
+    command = ["restic", "--retry-lock", "10m"]
     if settings["repository"].startswith("sftp:"):
         # The host key is pinned. Accepting an unknown one would hand the data to whoever answers.
         command += [
@@ -61,12 +61,16 @@ def restic(
         "RESTIC_PASSWORD_FILE": str(secrets / "restic_password"),
         "RESTIC_CACHE_DIR": "/var/cache/groundwork/restic",
         **settings.get("environment", {}),
+        # Not an argument: the address can hold a password, and every user can read the arguments
+        # of a running program.
+        "RESTIC_REPOSITORY": settings["repository"],
     }
     kwargs.setdefault("timeout", 6 * 3600)
     try:
         return run([*prefix, *command, *args], env=environment, **kwargs).stdout
     except GwError as error:
-        raise GwError(f"restic {args[0]} failed: {error}") from error
+        reason = re.sub(r"://[^/\s@]+@", "://***@", str(error))
+        raise GwError(f"restic {args[0]} failed: {reason}") from None
 
 
 def _repository(*, exclusive: bool = False) -> contextlib.AbstractContextManager[None]:
