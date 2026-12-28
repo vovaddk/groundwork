@@ -132,33 +132,17 @@ def test_old_backups_expire(server):
     )
 
 
-LISTENS = "grep -hq ':0016 [0-9A-F]*:0000 0A' /proc/net/tcp /proc/net/tcp6"
-
-
 def test_an_unreachable_storage_server_is_reported(server):
-    # In CI a backup went through although `rc-service` had stopped sshd, so look at the port.
-    lab.inside(
-        lab.STORAGE,
-        f"""
-        rc-service sshd stop
-        for try in $(seq 20); do {LISTENS} || exit 0; pkill -x sshd || true; sleep 0.5; done
-        echo 'sshd still listens:' >&2; ps >&2; exit 1
-        """,
-    )
+    # Stopping sshd over there does not work everywhere: on GitHub, AppArmor forbids it inside the
+    # container, and `rc-service` reports success all the same. So take away the way to it.
+    route = f"unreachable {lab.address(lab.STORAGE)}/32"
+    server(f"ip route add {route}")
     try:
         output = server("timeout 100 gw backup blog", check=False)
         assert "changed" not in output.splitlines()
         assert "restic" in output and "failed" in output
     finally:
-        lab.inside(
-            lab.STORAGE,
-            f"""
-            rc-service sshd zap
-            rc-service sshd start
-            for try in $(seq 20); do {LISTENS} && exit 0; sleep 0.5; done
-            exit 1
-            """,
-        )
+        server(f"ip route del {route}")
     server("gw backup blog")
 
 
@@ -287,18 +271,16 @@ backup._store(common.load_site("blog"), "test")
 )
 def test_a_killed_restic_does_not_block_the_next_command(server, command):
     """It leaves an exclusive lock behind, which has to be recognised as dead."""
+    # So slow that it cannot finish before it is killed.
     server(
         f"""
-        for try in 1 2 3 4 5; do
-            ({RESTIC} check --read-data >/dev/null 2>&1 &)
-            for i in $(seq 100); do
-                [ -n "$({RESTIC} list locks --no-lock 2>/dev/null)" ] && break
-                pgrep -x restic >/dev/null || break
-            done
-            pkill -KILL -x restic || true
-            [ -z "$({RESTIC} list locks --no-lock)" ] || exit 0
+        ({RESTIC} check --read-data --limit-download 1 >/dev/null 2>&1 &)
+        for i in $(seq 60); do
+            [ -n "$({RESTIC} list locks --no-lock 2>/dev/null)" ] && break
+            sleep 0.5
         done
-        exit 1
+        pkill -KILL -x restic
+        [ -n "$({RESTIC} list locks --no-lock)" ]
         """
     )
     server(f"timeout 100 gw {command}")
