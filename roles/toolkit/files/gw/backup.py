@@ -21,6 +21,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, quote_plus, unquote
 
 from . import common, php, wp
 from .common import GwError, Site, as_user, lock, run, site_sql, sql, write_atomic
@@ -67,10 +68,28 @@ def restic(
     }
     kwargs.setdefault("timeout", 6 * 3600)
     try:
-        return run([*prefix, *command, *args], env=environment, **kwargs).stdout
+        return run(
+            [*prefix, *command, *args],
+            env=environment,
+            hide=lambda text: _redact(text, settings),
+            **kwargs,
+        ).stdout
     except GwError as error:
-        reason = re.sub(r"://[^/\s@]+@", "://***@", str(error))
-        raise GwError(f"restic {args[0]} failed: {reason}") from None
+        raise GwError(f"restic {args[0]} failed: {error}") from error
+
+
+def _redact(text: str, settings: dict[str, Any]) -> str:
+    """Hide the login in the address and the keys of the storage, also in their encoded forms."""
+    _, _, rest = settings["repository"].partition("://")
+    login = rest.rpartition("@")[0]
+    known = {login, login.partition(":")[2], *map(str, settings.get("environment", {}).values())}
+    known |= {change(secret) for secret in known for change in (unquote, quote, quote_plus)}
+    # The longest first: a short one could be a part of it, and its rest would stay.
+    for secret in sorted(known, key=len, reverse=True):
+        if len(secret) > 3:
+            text = text.replace(secret, "***")
+    # In case restic writes the login in a way of its own.
+    return re.sub(r"://\S+@", "://***@", text)
 
 
 def _repository(*, exclusive: bool = False) -> contextlib.AbstractContextManager[None]:

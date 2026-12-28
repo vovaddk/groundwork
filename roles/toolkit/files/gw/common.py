@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,12 +44,16 @@ def run(
     check: bool = True,
     timeout: float | None = 300,
     input: str | None = None,
+    hide: Callable[[str], str] = str,
     **kwargs: Any,
 ) -> subprocess.CompletedProcess[str]:
     """Run a command, capture its output and turn a failure into a readable error.
 
     Some of these programs print what a site tells them to. A hacked one could print without end,
     so the output is limited. Python has no such limit, it would fill the memory of the server.
+
+    `hide` takes secrets out of the error text. It sees the whole text: after the cut, half a
+    password could not be recognised.
     """
     kwargs.setdefault("stdout", subprocess.PIPE)
     kwargs.setdefault("stderr", subprocess.PIPE)
@@ -113,7 +117,7 @@ def run(
         captured["stdout"].decode(errors="replace"), captured["stderr"].decode(errors="replace"),
     )  # fmt: skip
     if check and result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()
+        detail = hide(result.stderr or result.stdout or "").strip()
         raise GwError(f"{' '.join(args)} exited with {result.returncode}: {detail[-2000:]}")
     return result
 

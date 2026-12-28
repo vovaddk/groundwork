@@ -1,6 +1,8 @@
 """Decisions that can be tested without a server."""
 
 import json
+import sys
+from urllib.parse import unquote
 
 import pytest
 
@@ -156,21 +158,28 @@ def test_table_names_that_could_break_out_of_sql_are_refused(monkeypatch, name):
         backup.table_names("wp_blog")
 
 
-def test_the_address_of_the_backups_does_not_leak_its_password(root, monkeypatch):
-    address = "rest:https://vault:s3cret@backup.example.com/groundwork"
+@pytest.mark.parametrize("password", ["s3cret", "s3cret/with@signs", "s3cret%2Fwith%40signs"])
+@pytest.mark.parametrize("more", [0, 1960])  # 1960: the text is cut inside the address
+def test_the_address_of_the_backups_does_not_leak_its_password(root, monkeypatch, password, more):
+    address = f"rest:https://vault:{password}@backup.example.com/groundwork"
+    settings = {"repository": address, "environment": {"AWS_SECRET_ACCESS_KEY": "k3y/of+storage"}}
+    text = f"{address} {unquote(password)} k3y/of+storage k3y%2Fof%2Bstorage" + "." * more
     seen = {}
 
-    def fake_run(command, *, env, **_):
+    def failing_restic(command, *, env, **options):
         seen.update(command=command, env=env)
-        raise GwError(f"exit code 1: unable to open repository at {address}")
+        script = f"import sys; sys.exit({text!r})"
+        return common.run([sys.executable, "-c", script], **options)
 
-    monkeypatch.setattr(backup, "run", fake_run)
+    monkeypatch.setattr(backup, "run", failing_restic)
     with pytest.raises(GwError) as caught:
-        backup.restic({"repository": address}, ["check"])
+        backup.restic(settings, ["check"])
     assert "s3cret" not in " ".join(seen["command"])
     assert seen["env"]["RESTIC_REPOSITORY"] == address
-    assert "https://***@backup.example.com" in str(caught.value)
-    assert caught.value.__suppress_context__
+    shown = str(caught.value).split("exited with", 1)[1]
+    assert not any(part in shown for part in ("s3cret", "signs", "k3y", "storage"))
+    if not more:
+        assert "https://***@backup.example.com" in shown
 
 
 def test_an_empty_site_does_not_bury_older_backups(root, monkeypatch):
